@@ -9,7 +9,7 @@
  * (inventory is only touched on confirm), so rounds are effectively "returned".
  *
  * Storage: `weapon.flags.<module>.magazineStack` = ordered array (index 0 = top,
- * fired first). Each entry: { type, variety, name, img, ammoId, ablationValue }.
+ * fired first). Each entry: { type, variety, aoeMode, name, img, ammoId, ablationValue }.
  */
 
 import { MODULE_ID, FLAGS, L, getFlag } from "../constants.js";
@@ -317,6 +317,7 @@ export default class MagazineLoader extends HandlebarsApplicationMixin(Applicati
     this.slots[slotIndex] = {
       type: ammo.system.type,
       variety: ammo.system.variety,
+      aoeMode: getFlag(ammo, FLAGS.AOE_MODE, "auto"),
       name: ammo.name,
       img: ammo.img,
       ammoId,

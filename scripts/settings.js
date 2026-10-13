@@ -27,15 +27,14 @@ export function registerSettings() {
     default: 10,
   });
 
-  // Blast area is a square measured in grid tiles. RED grenades default to a
-  // 3x3-tile blast.
+  // Blast area is a square measured in grid tiles, defaulting to 5x5.
   game.settings.register(MODULE_ID, SETTINGS.AOE_SIZE_TILES, {
     name: "CPR-WA.settings.aoeSize.name",
     hint: "CPR-WA.settings.aoeSize.hint",
     scope: "world",
     config: true,
     type: Number,
-    default: 3,
+    default: 5,
   });
 
   game.settings.register(MODULE_ID, SETTINGS.AOE_AUTO_TARGET, {

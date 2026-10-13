@@ -17,6 +17,8 @@ export const FLAGS = {
   BURST_DAMAGE_FORMULA: "burstDamageFormula",
   BURST_AMMO_TYPE: "burstAmmoType",
   MIXED_MAGAZINE: "mixedMagazine",
+  // "auto", "on", or "off" on weapons, cyberweapons, and ammunition.
+  AOE_MODE: "aoeMode",
   // Ordered list of chambered rounds when a mixed magazine is in use.
   // LIFO: index 0 is fired first (top of the stack).
   MAGAZINE_STACK: "magazineStack",
@@ -72,4 +74,11 @@ export function L(key, data) {
  */
 export function isWeapon(item) {
   return item?.type === "weapon";
+}
+
+/** Does the system expose weapon attacks for this item? */
+export function isAttackableWeapon(item) {
+  return item?.type === "weapon"
+    || (item?.type === "cyberware" && item.system?.isWeapon === true)
+    || (item?.type === "itemUpgrade" && item.system?.modifiers?.secondaryWeapon?.configured === true);
 }

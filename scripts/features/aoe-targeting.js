@@ -9,10 +9,11 @@
  * places on left-click / cancels on right-click. Every token inside is then set
  * as the user's target and the normal attack/damage flow proceeds.
  *
- * The area is a square measured in grid tiles (default 3x3), configurable.
+ * The area is a square measured in grid tiles (default 5x5), configurable.
  */
 
 import { SETTINGS, getSetting } from "../settings.js";
+import { FLAGS, getFlag, isAttackableWeapon } from "../constants.js";
 import { wrapPrototype } from "../patches.js";
 import { getRolls } from "../system-api.js";
 import { registerAreaDvCheck, areaDvAt, measureToPoint } from "./diwako-aoe-dv.js";
@@ -29,12 +30,21 @@ const AOE_AMMO_VARIETIES = new Set(["grenade", "rocket"]);
  * @returns {Boolean}
  */
 export function isAreaWeapon(item) {
-  if (!item || item.type !== "weapon") return false;
+  if (!isAttackableWeapon(item)) return false;
+  const mode = getFlag(item, FLAGS.AOE_MODE, "auto");
+  if (mode === "on" || mode === "off") return mode === "on";
+
   const sys = item.system;
+  // Use the NEXT chambered round, not the previous shot or compatible varieties.
+  const mixed = !!getFlag(item, FLAGS.MIXED_MAGAZINE, false);
+  const loaded = mixed ? getFlag(item, FLAGS.MAGAZINE_STACK, [])?.[0] : sys.loadedAmmo;
+  const ammoMode = mixed ? loaded?.aoeMode : getFlag(loaded, FLAGS.AOE_MODE, "auto");
+  if (ammoMode === "on" || ammoMode === "off") return ammoMode === "on";
+  const variety = mixed ? loaded?.variety : loaded?.system?.variety;
+  if (AOE_AMMO_VARIETIES.has(variety)) return true;
   if (AOE_WEAPON_TYPES.has(sys.weaponType)) return true;
-  const loaded = sys.loadedAmmo;
-  if (loaded && AOE_AMMO_VARIETIES.has(loaded.system?.variety)) return true;
-  if (sys.weaponType === "thrownWeapon" && /grenade/i.test(item.name)) return true;
+  if (sys.weaponType === "thrownWeapon"
+    && /\bgrenade\b|\bmolotov\b|гранат[а-яё]*|молотов[а-яё]*/iu.test(item.name)) return true;
   return false;
 }
 
@@ -51,11 +61,13 @@ export async function registerAoETargeting(CPRActorSheet) {
     "_onRoll",
     async function _onRoll(original, event) {
       try {
-        const rollType = event?.currentTarget?.getAttribute?.("data-roll-type");
+        const target = event?.currentTarget;
+        const rollType = target?.getAttribute?.("data-roll-type")
+          || target?.closest?.("[data-roll-type]")?.getAttribute("data-roll-type");
         if (rollType === Rolls.rollTypes.ATTACK) {
           const itemId =
-            event.currentTarget.getAttribute("data-item-id") ||
-            event.currentTarget.closest("[data-item-id]")?.getAttribute("data-item-id");
+            target.getAttribute("data-item-id") ||
+            target.closest("[data-item-id]")?.getAttribute("data-item-id");
           const item = itemId ? this.actor.getOwnedItem(itemId) : null;
           if (item && isAreaWeapon(item)) {
             const placed = await promptAreaAndTarget(this, item);
@@ -81,8 +93,12 @@ export async function registerAoETargeting(CPRActorSheet) {
 export async function promptAreaAndTarget(sheet, item) {
   if (!canvas?.ready) return true;
 
-  const tiles = Math.max(1, Number(getSetting(SETTINGS.AOE_SIZE_TILES)) || 3);
+  const tiles = Math.max(1, Math.round(Number(getSetting(SETTINGS.AOE_SIZE_TILES)) || 5));
   const sideDistance = tiles * (canvas.scene.grid.distance || 2); // scene units across one side
+  const sidePixels = tiles * canvas.grid.size;
+  const distance = game.settings.get("core", "gridTemplates")
+    ? canvas.grid.measurePath([{ x: 0, y: 0 }, { x: sidePixels, y: sidePixels }]).distance
+    : Math.hypot(sideDistance, sideDistance);
 
   // A grid-aligned square is a "rect" template whose `distance` is the diagonal
   // and `direction` is 45°, exactly like the native square-AoE placement.
@@ -91,7 +107,7 @@ export async function promptAreaAndTarget(sheet, item) {
     user: game.user.id,
     x: 0,
     y: 0,
-    distance: Math.hypot(sideDistance, sideDistance),
+    distance,
     direction: 45,
     fillColor: game.user.color,
     flags: { "cyberpunk-red-weapon-additions": { aoe: true } },
@@ -104,9 +120,6 @@ export async function promptAreaAndTarget(sheet, item) {
   // template's own config app), so we must stash the actor sheet under a
   // different name — exactly as dnd5e's AbilityTemplate uses `actorSheet`.
   template.actorSheet = sheet;
-  // Half the square's side, in pixels — used to centre the square on the cursor
-  // (a rect template's origin is a corner, so we offset by half a side each way).
-  template.halfSidePx = (sideDistance / 2 / (canvas.scene.grid.distance || 2)) * canvas.grid.size;
   // For the live DV label on the preview (mirrors diwako's on-token DV display).
   template.dvItem = item ?? null;
   template.dvAttacker =
@@ -128,7 +141,7 @@ export async function promptAreaAndTarget(sheet, item) {
   const targets = tokensInTemplate(placed);
 
   // The geometric CENTRE of the placed square (the rect origin is a corner).
-  const centre = { x: placed.x + template.halfSidePx, y: placed.y + template.halfSidePx };
+  const centre = templateCentre(placed);
 
   // Stash the DV + the blast targets. We deliberately do NOT target now: the
   // targets are applied AFTER the attack card is posted (in the createChatMessage
@@ -138,6 +151,7 @@ export async function promptAreaAndTarget(sheet, item) {
   try {
     const attacker = sheet?.token?.object ?? sheet?.actor?.getActiveTokens?.()[0] ?? null;
     if (item && attacker) {
+      if (getSetting(SETTINGS.AOE_AUTO_TARGET)) game.user.updateTokenTargets([]);
       await registerAreaDvCheck({ item, actor: sheet.actor, attacker, centre, targets });
     } else if (getSetting(SETTINGS.AOE_AUTO_TARGET)) {
       // No attacker token (e.g. unlinked): fall back to immediate targeting.
@@ -165,14 +179,40 @@ export function tokensInTemplate(templateDoc) {
     if (object?.shape?.contains) {
       if (object.shape.contains(cx - templateDoc.x, cy - templateDoc.y)) result.push(token);
     } else {
-      // Fallback: bounding-box test around the template centre.
-      const half = (templateDoc.distance / Math.SQRT2 / canvas.grid.distance) * canvas.grid.size;
-      if (Math.abs(cx - templateDoc.x) <= half && Math.abs(cy - templateDoc.y) <= half) {
+      // A rect's origin is a corner; direction/distance define its opposite corner.
+      const { x: dx, y: dy } = rectOffset(templateDoc);
+      const x = cx - templateDoc.x;
+      const y = cy - templateDoc.y;
+      if (x >= Math.min(0, dx) && x <= Math.max(0, dx)
+        && y >= Math.min(0, dy) && y <= Math.max(0, dy)) {
         result.push(token);
       }
     }
   }
   return result;
+}
+
+/** Pixel displacement from a rect template's origin to its opposite corner. */
+function rectOffset(templateDoc) {
+  if (game.settings.get("core", "gridTemplates")) {
+    return canvas.grid.getTranslatedPoint({ x: 0, y: 0 }, templateDoc.direction ?? 45, templateDoc.distance);
+  }
+  const radians = (templateDoc.direction ?? 45) * Math.PI / 180;
+  const diagonal = templateDoc.distance / (canvas.scene.grid.distance || 2) * canvas.grid.size;
+  return { x: Math.cos(radians) * diagonal, y: Math.sin(radians) * diagonal };
+}
+
+function templateCentre(templateDoc) {
+  const offset = rectOffset(templateDoc);
+  return { x: templateDoc.x + offset.x / 2, y: templateDoc.y + offset.y / 2 };
+}
+
+/** Snap square blasts to grid vertices, never to half-cell positions. */
+function snapBlastCorner(point) {
+  if (canvas.grid.isSquare) {
+    return canvas.grid.getSnappedPoint(point, { mode: CONST.GRID_SNAPPING_MODES.VERTEX, resolution: 1 });
+  }
+  return canvas.templates.getSnappedPoint?.(point) ?? point;
 }
 
 /**
@@ -200,9 +240,9 @@ class BlastTemplate extends (foundry.canvas?.placeables?.MeasuredTemplate ?? Mea
    *
    * @returns {Promise<MeasuredTemplateDocument[]>}
    */
-  drawPreview() {
+  async drawPreview() {
     const initialLayer = canvas.activeLayer;
-    this.draw();
+    await this.draw();
     this.layer.activate();
     this.layer.preview.addChild(this);
     this.#initDvLabel();
@@ -244,7 +284,7 @@ class BlastTemplate extends (foundry.canvas?.placeables?.MeasuredTemplate ?? Mea
     if (!this.#dvText || this.#dvText.destroyed) return;
 
     // Centre of the placed square, in WORLD (canvas) coordinates.
-    const centre = { x: this.document.x + this.halfSidePx, y: this.document.y + this.halfSidePx };
+    const centre = templateCentre(this.document);
     this.#dvText.position.set(centre.x, centre.y - 4);
 
     const dist = measureToPoint(this.dvAttacker, centre);
@@ -305,10 +345,9 @@ class BlastTemplate extends (foundry.canvas?.placeables?.MeasuredTemplate ?? Mea
     if (now - this.#moveTime <= 20) return;
     const center = event.data.getLocalPosition(this.layer);
     // Offset the corner-origin so the square is centred on the cursor.
-    const corner = { x: center.x - this.halfSidePx, y: center.y - this.halfSidePx };
-    const updates = this.getSnappedPosition
-      ? this.getSnappedPosition(corner)
-      : corner;
+    const offset = rectOffset(this.document);
+    const corner = { x: center.x - offset.x / 2, y: center.y - offset.y / 2 };
+    const updates = snapBlastCorner(corner);
     this.document.updateSource(updates);
     this.refresh();
     // Update the live DV label (cached per distance; fire-and-forget).
@@ -319,19 +358,20 @@ class BlastTemplate extends (foundry.canvas?.placeables?.MeasuredTemplate ?? Mea
   #onRotate(event) {
     if (event.ctrlKey) event.preventDefault();
     event.stopPropagation();
-    const delta = canvas.grid.type > CONST.GRID_TYPES.SQUARE ? 30 : 15;
-    const snap = event.shiftKey ? delta : 5;
+    // Native rect rotation changes width/height. Quarter turns keep a square.
+    const centre = templateCentre(this.document);
+    const direction = this.document.direction + 90 * Math.sign(event.deltaY);
+    const offset = rectOffset({ distance: this.document.distance, direction });
     this.document.updateSource({
-      direction: this.document.direction + snap * Math.sign(event.deltaY),
+      direction,
+      ...snapBlastCorner({ x: centre.x - offset.x / 2, y: centre.y - offset.y / 2 }),
     });
     this.refresh();
   }
 
   async #onConfirm(event) {
     await this.#finish(event);
-    const dest = canvas.templates.getSnappedPoint
-      ? canvas.templates.getSnappedPoint({ x: this.document.x, y: this.document.y })
-      : { x: this.document.x, y: this.document.y };
+    const dest = snapBlastCorner({ x: this.document.x, y: this.document.y });
     this.document.updateSource(dest);
     this.#events.resolve(
       canvas.scene.createEmbeddedDocuments("MeasuredTemplate", [this.document.toObject()])

@@ -14,7 +14,7 @@
  *  - Burst substitute ammo type (shown when Burst multiplier > 0)
  */
 
-import { MODULE_ID, FLAGS, L, getFlag } from "../constants.js";
+import { MODULE_ID, FLAGS, L, getFlag, isAttackableWeapon } from "../constants.js";
 import { getCPRConfig } from "../system-api.js";
 
 /**
@@ -57,7 +57,10 @@ function checkbox(flagKey, checked, editable) {
  */
 export async function onRenderItemSheet(app, html) {
   const item = app.item ?? app.object;
-  if (!item || item.type !== "weapon") return;
+  if (!item || item.type !== "weapon") {
+    onRenderAreaSettings(app, html);
+    return;
+  }
 
   const editable = app.isEditable;
   const CPR = await getCPRConfig();
@@ -142,4 +145,28 @@ export async function onRenderItemSheet(app, html) {
       await item.setFlag(MODULE_ID, key, !current);
     });
   }
+  onRenderAreaSettings(app, html);
+}
+
+/** Area mode is also available on cyberweapons, secondary weapons, and ammo. */
+function onRenderAreaSettings(app, html) {
+  const item = app.item ?? app.object;
+  if (!isAttackableWeapon(item) && item?.type !== "ammo") return;
+  const mode = getFlag(item, FLAGS.AOE_MODE, "auto");
+  const choices = { auto: L("aoe.modeAuto"), on: L("aoe.modeOn"), off: L("aoe.modeOff") };
+  const input = app.isEditable
+    ? `<select name="flags.${MODULE_ID}.${FLAGS.AOE_MODE}">${Object.entries(choices)
+      .map(([value, label]) => `<option value="${value}"${value === mode ? " selected" : ""}>${label}</option>`)
+      .join("")}</select>`
+    : `<span class="text-flex-end">${choices[mode] ?? choices.auto}</span>`;
+  const header = item.type === "weapon" ? "" : `
+    <li class="item flexrow cpr-wa-section-header">
+      <div class="item flexrow setting-name text-nowrap text-semi">${L("settings.sectionHeader")}</div>
+      <div class="item flexrow setting-value text-nowrap item-end"></div>
+    </li>`;
+  const block = header + row(L("aoe.modeField"), input);
+  const $html = html instanceof jQuery ? html : $(html);
+  const $list = $html.find(".item-settings-grid ol").first();
+  if ($list.length) $list.append(block);
+  else $html.find(".item-settings-grid").first().append(`<ol class="items-list">${block}</ol>`);
 }

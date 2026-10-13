@@ -174,7 +174,7 @@ export async function onAttackCardAreaDv(message) {
   // preceding await), diwako would see the targets and post spurious per-target
   // messages for a blast. Deferring to a microtask guarantees diwako reads an
   // empty target set first, leaving only our single area message.
-  if (getSetting(SETTINGS.AOE_AUTO_TARGET) && entry.targetIds?.length) {
+  if (getSetting(SETTINGS.AOE_AUTO_TARGET)) {
     const ids = entry.targetIds;
     Promise.resolve().then(() => game.user.updateTokenTargets(ids));
   }
