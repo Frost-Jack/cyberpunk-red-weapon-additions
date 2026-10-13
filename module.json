@@ -2,7 +2,7 @@
   "id": "cyberpunk-red-weapon-additions",
   "title": "Cyberpunk RED - Weapon Additions",
   "description": "Adds advanced weapon handling to the Cyberpunk RED - CORE system: configurable autofire ammo cost, a Burst Fire mode with its own damage formula and ammo-type override, mixed-type magazine loading, area-of-effect target selection for grenades and rockets, automatic critical-injury linking in item descriptions, and three tiers of Burning that tick at end of turn.",
-  "version": "1.0.0",
+  "version": "1.1",
   "compatibility": {
     "minimum": 12,
     "verified": 12,
@@ -42,9 +42,9 @@
       "path": "languages/ru.json"
     }
   ],
-  "url": "#{URL}#",
-  "manifest": "#{MANIFEST}#",
-  "download": "#{DOWNLOAD}#",
+  "url": "https://github.com/Frost-Jack/cyberpunk-red-weapon-additions",
+  "manifest": "https://github.com/Frost-Jack/cyberpunk-red-weapon-additions/releases/latest/download/module.json",
+  "download": "https://github.com/Frost-Jack/cyberpunk-red-weapon-additions/releases/latest/download/module.zip",
   "license": "LICENSE",
   "readme": "README.md"
 }
