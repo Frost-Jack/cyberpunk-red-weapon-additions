@@ -67,6 +67,61 @@ mutually exclusive (a higher tier replaces a lower one) and, at the **end of a
 combatant's turn**, deal flat damage (2 / 4 / 6 by default) directly to HP,
 ignoring armour. All three amounts are configurable in module settings.
 
+### 7. Damage chat actions
+Damage rolls with **two or more sixes** gain a bone icon beside each target's
+Apply Damage button, visible only to GMs. The general damage header has no injury
+button. It rolls the system's critical-injury table and sends
+the result only to GMs, without sound or 3D dice. It uses the head table for head
+shots and the body table otherwise; explosive attacks always use the body table.
+The injury is automatically added to the recipient's sheet, including its system
+data and effects. Each button uses only its own target. The private result card
+has no draggable injury chip.
+Babele is optional.
+
+**Three or more sixes** also show a Night City Tarot prompt for attacks without
+an area of effect. Explosives (grenades, Molotovs, rockets) and custom area weapons
+or ammunition never offer or draw Tarot; per-target critical injuries still apply. The active GM can
+draw once per damage message. On the first draw the module creates a world
+RollTable named **Night City Tarot - Weapon Additions**, copied from the system's
+Night City Tarot compendium. Its 22 results act as a shared deck without
+replacement. Drawn cards persist across reloads; the next draw after exhaustion
+returns every card and starts a fresh random cycle. The compendium stays intact.
+
+Ranged and explosive attack cards, including aimed shots and Autofire, list **Evasion** buttons for targets with
+**REF 8 or higher**, available only to GMs. Results stay hidden from players until
+the GM uses the eye button at the bottom left of the attack card. Pressing it again
+hides the results. When results are shown, players see
+each rolled target's name, total, and success/failure, with no Evasion, ping, or
+target controls. Revealing results retains the attack's blind/whisper visibility
+and persists after reloads. Later result updates are visible on a revealed card.
+The card keeps its original targets, including targets inside a blast, and adds
+the attacking player's current targets as they change. Selected rows are
+highlighted from the first render: the attacker broadcasts their selection when
+posting an attack and after automatic blast targeting. Completed Evasion results
+remain available after deselection. The roll uses the
+system's skill dialog, modifiers, critical dice, and Luck. The result appears
+inside the original attack card: a green check for a successful dodge or a
+red cross for failure, with the total and a full calculation on hover for GMs. No separate
+Evasion message or dice animation is created. Ties favor the defender. Suppressive
+fire keeps the system's existing resolution.
+
+Controls are right-aligned icons with hover labels. After an Evasion roll, the
+crosshairs indicate whether that target is selected by the attacking player.
+Clicking toggles that token for the same player, preserving their other targets.
+Targets that cannot roll Evasion (including REF below 8) automatically fail;
+their badge shows a red cross with an explanation, without a fabricated dice total.
+After every eligible target has rolled, **Select failed targets** appears at the
+bottom right and replaces that player's selection with targets that failed
+Evasion, including automatic failures. If all targets dodged, it clears the selection. The pin beside each
+character's name locates its token and uses Foundry's native ping. The GM stores Evasion results
+on the original attack message. The
+attack card retains its original visibility. Tarot results inherit the damage
+message's visibility.
+
+These actions require no additional settings. Restart the Foundry world after
+updating the module to activate its socket channel, then reload connected clients.
+Evasion target buttons apply to newly created attack cards.
+
 ## Settings
 - Default autofire ammo cost
 - Blast size (tiles)
@@ -82,6 +137,20 @@ ignoring armour. All three amounts are configurable in module settings.
 ## Requirements
 - FoundryVTT **v12**
 - **Cyberpunk RED - CORE** system, active in the world
+
+## Validation
+Run `node --experimental-vm-modules --test tests/chat-actions.test.mjs` from the
+module folder. Tests use the installed Cyberpunk RED roll classes, attack templates,
+Foundry's Handlebars library, and v12's `RollTable.draw` method with document and DOM doubles. Set `FOUNDRY_JS` if
+Foundry is installed outside `C:/Program Files/Foundry Virtual Tabletop`.
+
+Coverage includes damage thresholds, repeat rendering, Babele disabled, injury
+location, empty token selection, 22 unique Tarot draws followed by a reset,
+concurrent draws, REF thresholds, blast targets, Evasion critical dice and ties,
+GM-only Evasion results in all roll modes, live target highlights, author-specific
+target toggling, selection of failed targets, and native token pings. These are regression tests, not an FPS
+measurement. The chat actions add no timers, scene scans, or document writes on
+ordinary message rendering; compendium documents load only when requested.
 
 ## Notes for maintainers / releasing
 `module.json` ships with a concrete `version` so the module installs and displays

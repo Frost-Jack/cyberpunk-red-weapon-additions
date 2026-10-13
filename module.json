@@ -2,7 +2,8 @@
   "id": "cyberpunk-red-weapon-additions",
   "title": "Cyberpunk RED - Weapon Additions",
   "description": "Adds advanced weapon handling to the Cyberpunk RED - CORE system: configurable autofire ammo cost, a Burst Fire mode with its own damage formula and ammo-type override, mixed-type magazine loading, area-of-effect target selection for grenades and rockets, automatic critical-injury linking in item descriptions, and three tiers of Burning that tick at end of turn.",
-  "version": "1.1",
+  "version": "1.2",
+  "socket": true,
   "compatibility": {
     "minimum": 12,
     "verified": 12,

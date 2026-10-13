@@ -24,6 +24,11 @@ function key(actorId, itemId) {
   return `${actorId}:${itemId}`;
 }
 
+/** Read blast targets before createChatMessage consumes the pending shot. */
+export function pendingAreaTargets(actorId, itemId) {
+  return pending.get(key(actorId, itemId))?.targetIds;
+}
+
 /**
  * Measure the grid distance (in scene units) from a token to a point, mirroring
  * diwako's own `measurePath(...).cost` approach and folding in elevation.
@@ -160,6 +165,7 @@ export async function onAttackCardAreaDv(message) {
           content: `<div class="cpr-block" style="padding:10px;background-color:${backgroundColor}">${content}</div>`,
           type: message.type,
           whisper: message.whisper,
+          blind: message.blind,
           flags: { [MODULE_ID]: { aoeDv: true } },
         },
         { chatBubble: false }
@@ -176,6 +182,9 @@ export async function onAttackCardAreaDv(message) {
   // empty target set first, leaving only our single area message.
   if (getSetting(SETTINGS.AOE_AUTO_TARGET)) {
     const ids = entry.targetIds;
-    Promise.resolve().then(() => game.user.updateTokenTargets(ids));
+    Promise.resolve().then(() => {
+      game.user.updateTokenTargets(ids);
+      game.user.broadcastActivity({ targets: Array.from(game.user.targets, (token) => token.id) });
+    });
   }
 }

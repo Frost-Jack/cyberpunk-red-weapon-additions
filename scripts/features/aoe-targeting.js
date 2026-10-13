@@ -151,11 +151,15 @@ export async function promptAreaAndTarget(sheet, item) {
   try {
     const attacker = sheet?.token?.object ?? sheet?.actor?.getActiveTokens?.()[0] ?? null;
     if (item && attacker) {
-      if (getSetting(SETTINGS.AOE_AUTO_TARGET)) game.user.updateTokenTargets([]);
+      if (getSetting(SETTINGS.AOE_AUTO_TARGET)) {
+        game.user.updateTokenTargets([]);
+        game.user.broadcastActivity({ targets: [] });
+      }
       await registerAreaDvCheck({ item, actor: sheet.actor, attacker, centre, targets });
     } else if (getSetting(SETTINGS.AOE_AUTO_TARGET)) {
       // No attacker token (e.g. unlinked): fall back to immediate targeting.
       game.user.updateTokenTargets(targets.map((t) => t.id));
+      game.user.broadcastActivity({ targets: Array.from(game.user.targets, (token) => token.id) });
     }
   } catch (e) {
     console.error("cyberpunk-red-weapon-additions | AoE DV check registration failed", e);

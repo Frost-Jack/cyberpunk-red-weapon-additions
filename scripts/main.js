@@ -31,6 +31,8 @@ import {
   registerInjuryDamageStamp,
 } from "./features/critical-injuries.js";
 import { onRenderItemSheet } from "./features/weapon-settings.js";
+import { onRenderDamageActions } from "./features/damage-chat.js";
+import { registerChatRollContext, onRenderEvasion } from "./features/evasion.js";
 
 /**
  * Register a couple of small Handlebars helpers our templates use.
@@ -81,6 +83,7 @@ Hooks.once("ready", async () => {
   // damage-card injury stamper.
   buildInjuryIndex().catch((e) => console.warn(`${MODULE_ID} | injury index`, e));
   await registerInjuryDamageStamp();
+  await registerChatRollContext();
 
   // Force a re-prepare of existing weapons so wrappers attach immediately,
   // rather than only after the next data-prep cycle.
@@ -122,9 +125,11 @@ Hooks.on("renderCPRMookActorSheet", onRenderActorSheet);
  * ------------------------------------------------------------------ */
 Hooks.on("renderChatMessage", (message, html) => {
   try {
+    onRenderDamageActions(message, html);
+    onRenderEvasion(message, html);
     onRenderBurstAttackCard(message, html);
   } catch (e) {
-    console.error(`${MODULE_ID} | burst card`, e);
+    console.error(`${MODULE_ID} | chat actions`, e);
   }
   onRenderDamageCardInjuries(message, html).catch((e) =>
     console.error(`${MODULE_ID} | injury card`, e)

@@ -1,0 +1,8 @@
+{{> (lookup rollCardExtraArgs "cprWaAttackTemplate") this}}
+<div class="cpr-wa-evasion-targets" data-scene-id="{{rollCardExtraArgs.cprWaAttackScene}}" data-attack-total="{{resultTotal}}">
+  {{#each rollCardExtraArgs.cprWaEvasionTargets}}
+    <div class="cpr-wa-evasion-target" data-token-uuid="{{uuid}}" data-attack-total="{{../resultTotal}}">
+      <span>{{name}}</span>
+    </div>
+  {{/each}}
+</div>

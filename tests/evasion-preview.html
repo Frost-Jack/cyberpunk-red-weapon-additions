@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>Evasion — проверка оформления</title>
+  <link rel="stylesheet" href="/fonts/fontawesome/css/all.min.css">
+  <link rel="stylesheet" href="/systems/cyberpunk-red-core/main.css">
+  <link rel="stylesheet" href="/modules/cyberpunk-red-weapon-additions/styles/module.css">
+  <style>
+    body { margin: 0; padding: 24px; background: #444; font-family: var(--cpr-font-primary); }
+    main { width: 320px; margin: auto; }
+    article { margin-bottom: 16px; padding: 8px; background: var(--cpr-background-chat-card); color: var(--cpr-text-chat-normal); }
+    header { font-size: 0.7rem; margin-bottom: 4px; }
+    h1 { font-size: 1rem; font-weight: 600; text-align: center; margin: 12px 0 2px; }
+    p { margin: 0 0 8px; text-align: center; font-size: 0.8rem; }
+    .rollcard-top { margin-bottom: 6px; }
+    .attack-total { text-align: right; padding: 8px; font-size: 2rem; }
+    .cpr-block::before { z-index: 0; }
+    .cpr-block > * { z-index: 1; position: relative; }
+  </style>
+</head>
+<body>
+  <main>
+    <article><header>Вид ГМ · до Evasion</header><div class="rollcard-top cpr-block"><h1>Heavy Pistol</h1><p>Атака</p></div><div class="cpr-block"><div class="attack-total">18</div></div><div class="cpr-wa-evasion-targets"><div class="cpr-wa-evasion-target"><span class="cpr-wa-target-name">Nox</span><a class="cpr-wa-damage-action cpr-wa-evasion-ping" role="button" title="Найти токен и пропинговать"><i class="fas fa-location-dot"></i></a><span class="cpr-wa-evasion-controls"><a class="cpr-wa-damage-action" role="button" title="Evasion"><i class="fas fa-person-running"></i></a></span></div></div></article>
+    <article><header>Вид ГМ · после Evasion</header><div class="rollcard-top cpr-block"><h1>Heavy Pistol</h1><p>Атака</p></div><div class="cpr-block"><div class="attack-total">18</div></div><div class="cpr-wa-evasion-targets"><div class="cpr-wa-evasion-target"><span class="cpr-wa-target-name">Nox</span><a class="cpr-wa-damage-action cpr-wa-evasion-ping" role="button" title="Найти токен и пропинговать"><i class="fas fa-location-dot"></i></a><span class="cpr-wa-evasion-controls"><a class="cpr-wa-damage-action" role="button" title="Evasion"><i class="fas fa-person-running"></i></a><span class="cpr-wa-evasion-result cpr-wa-evasion-success" title="1d10: 6&#10;DEX: +8&#10;Evasion: +6&#10;Итог: 20&#10;Атака: 18"><i class="fas fa-check"></i> 20</span><a class="cpr-wa-damage-action cpr-wa-target-toggle" role="button" aria-pressed="false" title="Не выбрано игроком. Выбрать цель"><i class="fas fa-crosshairs"></i></a></span></div><div class="cpr-wa-evasion-target is-targeted"><span class="cpr-wa-target-name">Max</span><a class="cpr-wa-damage-action cpr-wa-evasion-ping" role="button" title="Найти токен и пропинговать"><i class="fas fa-location-dot"></i></a><span class="cpr-wa-evasion-controls"><a class="cpr-wa-damage-action" role="button" title="Evasion"><i class="fas fa-person-running"></i></a><span class="cpr-wa-evasion-result cpr-wa-evasion-failure" title="1d10: 1&#10;Критический куб: -2&#10;DEX: +8&#10;Evasion: +6&#10;Итог: 13&#10;Атака: 18"><i class="fas fa-times"></i> 13</span><a class="cpr-wa-damage-action cpr-wa-target-toggle" role="button" aria-pressed="true" title="Выбрано игроком. Снять таргет"><i class="fas fa-crosshairs"></i></a></span></div><div class="cpr-wa-evasion-target is-targeted"><span class="cpr-wa-target-name">Character</span><a class="cpr-wa-damage-action cpr-wa-evasion-ping" role="button" title="Найти токен и пропинговать"><i class="fas fa-location-dot"></i></a><span class="cpr-wa-evasion-controls"><span class="cpr-wa-evasion-result cpr-wa-evasion-failure" title="Не может уклониться: Evasion автоматически провалена"><i class="fas fa-times"></i></span><a class="cpr-wa-damage-action cpr-wa-target-toggle" role="button" aria-pressed="true" title="Выбрано игроком. Снять таргет"><i class="fas fa-crosshairs"></i></a></span></div><div class="cpr-wa-evasion-footer"><a class="cpr-wa-damage-action cpr-wa-evasion-reveal" role="button" aria-label="Показать результаты Evasion игрокам" aria-pressed="false" title="Показать результаты Evasion игрокам"><i class="fas fa-eye"></i></a><a class="cpr-wa-damage-action cpr-wa-select-failed" role="button" title="Выделить проваливших"><i class="fas fa-bullseye"></i> Выделить проваливших</a></div></div></article>
+    <article><header>Вид игрока · до раскрытия</header><div class="rollcard-top cpr-block"><h1>Heavy Pistol</h1><p>Атака</p></div><div class="cpr-block"><div class="attack-total">18</div></div></article>
+    <article><header>Вид игрока · после раскрытия</header><div class="rollcard-top cpr-block"><h1>Heavy Pistol</h1><p>Атака</p></div><div class="cpr-block"><div class="attack-total">18</div></div><div class="cpr-wa-evasion-targets"><div class="cpr-wa-evasion-target"><span class="cpr-wa-target-name">Nox</span><span class="cpr-wa-evasion-controls"><span class="cpr-wa-evasion-result cpr-wa-evasion-success" title="Успешное уклонение"><i class="fas fa-check"></i> 20</span></span></div><div class="cpr-wa-evasion-target"><span class="cpr-wa-target-name">Max</span><span class="cpr-wa-evasion-controls"><span class="cpr-wa-evasion-result cpr-wa-evasion-failure" title="Уклонение провалено"><i class="fas fa-times"></i> 13</span></span></div><div class="cpr-wa-evasion-target"><span class="cpr-wa-target-name">Character</span><span class="cpr-wa-evasion-controls"><span class="cpr-wa-evasion-result cpr-wa-evasion-failure" title="Не может уклониться: Evasion автоматически провалена"><i class="fas fa-times"></i></span></span></div></div></article>
+  </main>
+</body>
+</html>

@@ -373,10 +373,11 @@ export async function registerInjuryDamageStamp() {
  */
 export async function onRenderDamageCardInjuries(message, html) {
   if (!getSetting(SETTINGS.AUTO_LINK_INJURIES)) return;
-  const $html = html instanceof jQuery ? html : $(html);
+  if (message.getFlag?.(MODULE_ID, "secretInjury")) return;
 
   const injuries = message.getFlag?.(MODULE_ID, "injuries");
   if (!injuries || !injuries.length) return;
+  const $html = html instanceof jQuery ? html : $(html);
 
   // Build draggable chips. We reuse Foundry's `.content-link` structure so the
   // chips are natively drag-to-apply AND click-to-open, then enrich once.
