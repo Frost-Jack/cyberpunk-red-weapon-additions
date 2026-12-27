@@ -6,6 +6,7 @@ import { performance } from "node:perf_hooks";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { MODULE_ID, CPR_SYSTEM_ID, FLAGS } from "../scripts/constants.js";
+import CPRMod from "../../../systems/cyberpunk-red-core/modules/rolls/cpr-modifiers.js";
 
 // A small DOM double, plus the installed Foundry v12 draw() implementation.
 // These tests never connect to a world or modify its documents.
@@ -74,7 +75,7 @@ async function harness() {
     system: { id: CPR_SYSTEM_ID }, user: { id: "gm", isGM: true, targets: new Set() }, users: { activeGM: { isSelf: true } },
     actors: collection(), packs: collection(), tables: collection(), scenes: collection(), messages: collection(),
     modules: { get: () => ({ socket: state.socketEnabled ?? true }) },
-    socket: { on: (channel, callback) => state.socketHandlers.set(channel, callback), emit: (channel, data) => state.emitted.push({ channel, data }) },
+    socket: { on: (channel, callback) => state.socketHandlers.set(channel, callback), emit: (channel, data, options) => state.emitted.push({ channel, data, options }) },
     settings: { get: (scope, key) => key === "rollMode" ? (state.mode ?? "publicroll") : `${CPR_SYSTEM_ID}.internal_critical-injury-tables` },
     i18n: { localize: (key) => key, format: (key, data) => `${key} ${JSON.stringify(data)}` },
   };
@@ -116,7 +117,8 @@ async function harness() {
   const imports = {
     constants: { MODULE_ID, CPR_SYSTEM_ID, FLAGS, getFlag: (item, key, fallback) => item?.getFlag?.(MODULE_ID, key) ?? fallback,
       L: (key, data) => data ? game.i18n.format(key, data) : key },
-    api: { getRolls: async () => state.actualRolls ?? ({ CPRDamageRoll, CPRAttackRoll, CPRSuppressiveFireRoll, CPRTableRoll }), getSystemUtils: async () => utils, getCPRChat: async () => chat },
+    api: { getRolls: async () => state.actualRolls ?? ({ CPRDamageRoll, CPRAttackRoll, CPRSuppressiveFireRoll, CPRTableRoll }), getSystemUtils: async () => utils, getCPRChat: async () => chat,
+      getCPRModifiers: async () => CPRMod },
     area: { pendingAreaTargets: () => state.areaIds },
   };
   const synthetic = (values) => new vm.SyntheticModule(Object.keys(values), function () { for (const [key, value] of Object.entries(values)) this.setExport(key, value); }, { context });
@@ -429,7 +431,7 @@ for (const autoTarget of [true, false]) {
 }
 
 for (const [className, attackType, location] of [["CPRAttackRoll", undefined, "body"], ["CPRAimedAttackRoll", "aimed", "head"], ["CPRAutofireRoll", "autofire", "body"]]) {
-  test(`${className} preserves the native template and offers GM-only Evasion after beating DV`, async () => {
+  test(`${className} preserves the native template and offers Evasion to the GM and the defender`, async () => {
     const h = await harness(), { message, token } = evasionFixture(h);
     const Rolls = await systemRolls(h); h.state.actualRolls = Rolls;
     const item = { id: "gun", name: "Heavy Long-Barreled Pistol", system: { isRanged: true }, getFlag: () => undefined };
@@ -464,7 +466,9 @@ for (const [className, attackType, location] of [["CPRAttackRoll", undefined, "b
     h.game.user = h.game.users.get("player");
     const playerRoot = new Element(); playerRoot.innerHTML = content;
     h.evasion.onRenderEvasion(message, playerRoot);
-    assert.equal(playerRoot.querySelectorAll(".cpr-wa-evasion-targets").length, 0);
+    assert.equal(playerRoot.querySelectorAll('a[aria-label="evasion.roll"]').length, 1);
+    assert.equal(playerRoot.querySelectorAll(".cpr-wa-damage-action").length, 1);
+    assert.equal(playerRoot.querySelectorAll(".is-targeted").length, 0);
     assert.equal(h.state.messages.length + h.state.randomCalls, 0);
   });
 }
@@ -498,7 +502,7 @@ for (const [dice, attack, expected, success] of [[[5], 16, 16, true], [[10, 3], 
       roll.handleRollDialog = async () => true;
       return roll;
     }, confirmRoll: (roll) => roll };
-    const actor = { id: "defender", isOwner: true, getStat: () => 8, items: collection([skill]) };
+    const actor = { id: "defender", type: "character", isOwner: true, getStat: () => 8, items: collection([skill]) };
     h.state.rolls.push(...dice); h.state.mode = "blindroll";
     const message = h.msg(); message.content = "Original attack";
     const result = await h.evasion.rollEvasion(message, { actor, id: "token", name: "Defender" }, attack, {});
@@ -613,7 +617,7 @@ test("no reveal button or reveal flag before any Evasion result exists", async (
 test("players cannot reveal Evasion by calling the handler or submitting a socket command", async () => {
   const h = await harness(), { message } = evasionFixture(h); h.game.user = h.game.users.get("player");
   await h.evasion.toggleEvasionVisibility(message);
-  await h.evasion.onEvasionSocket({ type: "reveal-evasion", userId: "player", messageId: message.id });
+  await h.evasion.onEvasionSocket({ type: "reveal-evasion", userId: "player", messageId: message.id }, "player");
   assert.equal(message.flags.evasionRevealed, undefined);
   assert.equal(h.state.messages.length + h.state.targetUpdates.length + h.state.emitted.length, 0);
 });
@@ -660,7 +664,7 @@ for (const dodged of [true, false]) {
     player.targets = new Set([token, { id: "otherTarget" }]);
     player.updateTokenTargets = (ids) => h.state.targetUpdates.push(ids);
     player.broadcastActivity = (data) => h.state.activity.push(data);
-    await h.evasion.onEvasionSocket(request);
+    await h.evasion.onEvasionSocket(request, "gm");
     assert.deepEqual(Array.from(h.state.targetUpdates[0]), ["otherTarget"]); assert.deepEqual(Array.from(h.state.activity[0].targets), ["otherTarget"]);
     assert.equal(h.state.messages.length, 0);
   });
@@ -680,28 +684,178 @@ test("GM can remove its own attack target without a socket round trip", async ()
 test("player cannot submit an Evasion result through the socket", async () => {
   const h = await harness(), { message, token } = evasionFixture(h); message.flags = {};
   await h.evasion.onEvasionSocket({ type: "evasion-result", userId: "player", messageId: message.id, tokenUuid: token.uuid,
-    result: { total: 16, attack: 100, dodged: false, initial: 5, stat: 7, skill: 6 } });
+    result: { total: 16, attack: 100, dodged: false, initial: 5, stat: 7, skill: 6 } }, "player");
   assert.equal(message.flags.evasionResults, undefined);
   assert.equal(h.state.messages.length + h.state.targetUpdates.length, 0);
 });
 test("socket rejects results for an unowned actor and targets absent from the attack", async () => {
   const h = await harness(), { message, token } = evasionFixture(h); message.flags = {};
   const data = { type: "evasion-result", userId: "attacker", messageId: message.id, tokenUuid: token.uuid, result: { total: 16 } };
-  await h.evasion.onEvasionSocket(data); assert.equal(message.flags.evasionResults, undefined);
+  await h.evasion.onEvasionSocket(data, "attacker"); assert.equal(message.flags.evasionResults, undefined);
   data.userId = "player"; data.tokenUuid = "Scene.scene.Token.notTargeted";
-  await h.evasion.onEvasionSocket(data); assert.equal(message.flags.evasionResults, undefined);
+  await h.evasion.onEvasionSocket(data, "player"); assert.equal(message.flags.evasionResults, undefined);
 });
-test("player cannot roll Evasion even by directly calling the handler", async () => {
+test("a non-owner cannot roll Evasion even by directly calling the handler", async () => {
   const h = await harness(), { message, token, actor } = evasionFixture(h); message.flags = {};
   const { CPRSkillRoll } = await systemRolls(h);
   actor.items = collection([{ id: "evasion", type: "skill", name: "Evasion", createRoll() {
     const roll = new CPRSkillRoll("DEX", 7, "Evasion", 6); roll.handleRollDialog = async () => true; return roll;
   }, confirmRoll: (roll) => roll }]);
-  h.game.user = h.game.users.get("player"); h.state.rolls.push(5);
+  h.game.user = h.game.users.get("attacker"); actor.isOwner = false; h.state.rolls.push(5);
   const result = await h.evasion.rollEvasion(message, token, 16, {});
   assert.equal(result, undefined); assert.equal(h.state.emitted.length + h.state.randomCalls, 0);
   assert.equal(message.flags.evasionResults, undefined); assert.equal(h.state.messages.length + h.state.targetUpdates.length, 0);
 });
+async function defenderClient(userId) {
+  const h = await harness(), { message, token, actor } = evasionFixture(h);
+  const { CPRSkillRoll } = await systemRolls(h);
+  h.game.user = h.game.users.get(userId);
+  message.author = h.game.users.get("gm"); message.flags = {};
+  actor.system = { stats: { luck: { value: 4 } } };
+  actor.update = async (change) => {
+    h.state.updates.push(change);
+    actor.system.stats.luck.value = change["system.stats.luck.value"];
+  };
+  actor.allApplicableEffects = () => [];
+  const defaultMod = { id: "default", source: "Light", value: -1, isSituational: true };
+  actor.itemTypes = { role: [{ getRoleMods: () => [defaultMod] }] };
+  const extra = CPRMod.getDefaultSituationalMods().find((mod) => mod.id === "extraTime-coreBook");
+  actor.items = collection([{ type: "skill", name: "Evasion", createRoll() {
+    const roll = new CPRSkillRoll("DEX", 7, "Evasion", 6);
+    roll.addMod([{ source: "Armor", value: -2 }, defaultMod]);
+    roll.handleRollDialog = async () => {
+      h.state.dialogCalls++;
+      roll.removeMod(defaultMod.id); roll.addMod([extra]);
+      roll.additionalMods = [-1]; roll.luck = 2;
+      return h.state.dialog ? h.state.dialog() : true;
+    };
+    return roll;
+  }, confirmRoll: (roll) => roll }]);
+  const render = () => {
+    const root = new Element(); root.innerHTML = message.content;
+    h.evasion.onRenderEvasion(message, root); return root;
+  };
+  h.evasion.registerEvasionSocket();
+  return { ...h, message, token, actor, render };
+}
+
+test("one player confirmation reaches only the GM, spends Luck once and leaves rerolls to the GM", async () => {
+  const p = await defenderClient("player"), gm = await defenderClient("gm");
+  const click = { preventDefault() {}, stopPropagation() {}, type: "click" };
+  const button = p.render().querySelector('a[aria-label="evasion.roll"]');
+  assert.ok(button);
+  await Promise.all([button.listeners.click(click), button.listeners.click(click)]);
+  assert.equal(p.state.dialogCalls, 1); assert.equal(p.state.emitted.length, 1);
+  assert.equal(p.state.randomCalls + p.state.updates.length + p.state.messages.length, 0);
+  const { channel, data, options } = p.state.emitted[0];
+  assert.deepEqual(Array.from(options.recipients), ["gm"]);
+  assert.equal(data.result, undefined); assert.equal(data.total, undefined);
+  const receive = gm.state.socketHandlers.get(channel);
+  gm.state.rolls.push(10, 3, 2);
+  const request = { ...JSON.parse(JSON.stringify(data)), attack: 90, total: 100, dodged: false };
+  await Promise.all([receive(request, "player"), receive(request, "player")]);
+  await receive(request, "player");
+  const saved = gm.message.flags.evasionResults.target;
+  assert.equal(saved.total, 26); assert.equal(saved.attack, 16); assert.equal(saved.dodged, true);
+  assert.deepEqual(Array.from(saved.mods, (mod) => mod.source), ["Armor", "CPR.rolls.defaultMods.extraTime"]);
+  assert.equal(gm.state.randomCalls, 2); assert.equal(gm.state.updates.length, 1);
+  assert.equal(gm.state.dialogCalls + gm.state.messages.length, 0);
+  p.message.flags = structuredClone(gm.message.flags);
+  assert.equal(p.render().querySelectorAll(".cpr-wa-damage-action, .cpr-wa-evasion-result").length, 0);
+  await button.listeners.click(click);
+  assert.equal(p.state.dialogCalls, 1); assert.equal(p.state.emitted.length, 1);
+  await gm.render().querySelector('a[aria-label="evasion.roll"]').listeners.click(click);
+  assert.equal(gm.message.flags.evasionResults.target.total, 15);
+  assert.equal(gm.message.flags.evasionResults.target.dodged, false);
+  await gm.evasion.toggleEvasionVisibility(gm.message);
+  p.message.flags = structuredClone(gm.message.flags);
+  assert.ok(p.render().querySelector(".cpr-wa-evasion-failure"));
+  assert.equal(p.render().querySelectorAll(".cpr-wa-damage-action").length, 0);
+  assert.equal(gm.state.messages.length + p.state.messages.length, 0);
+});
+
+test("concurrent GM and player confirmations resolve once per attack, including when two owners share a target", async () => {
+  const p = await defenderClient("player"), gm = await defenderClient("gm");
+  gm.actor.testUserPermission = () => true;
+  await p.evasion.rollEvasion(p.message, p.token, 16, {});
+  const { data } = p.state.emitted[0];
+  gm.state.rolls.push(4, 8);
+  await Promise.all([
+    gm.evasion.rollEvasion(gm.message, gm.token, 16, {}),
+    gm.evasion.onEvasionSocket(data, "player"),
+    gm.evasion.onEvasionSocket(data, "attacker"),
+  ]);
+  assert.equal(gm.state.randomCalls, 1); assert.equal(gm.state.updates.length, 1);
+  const next = gm.msg(); next.content = gm.message.content;
+  await gm.evasion.onEvasionSocket({ ...data, messageId: next.id }, "player");
+  assert.equal(gm.message.flags.evasionResults.target.initial, 4);
+  assert.equal(next.flags.evasionResults.target.initial, 8);
+  assert.equal(gm.state.updates.length, 2);
+});
+
+test("players can only defend their own eligible attack targets, including on a partially revealed card", async () => {
+  const p = await defenderClient("player");
+  const other = anotherAttackTarget(p, "other"), low = anotherAttackTarget(p, "low", 7);
+  const later = anotherAttackTarget(p, "later");
+  later.actor.testUserPermission = low.actor.testUserPermission = () => true;
+  p.message.content += [other, low].map((t) => `<div class="cpr-wa-evasion-target" data-token-uuid="${t.uuid}"></div>`).join("");
+  p.message.author.targets = new Set([later]);
+  p.message.flags.evasionResults = { other: { total: 15, dodged: false, tokenUuid: other.uuid } };
+  for (const reveal of [false, true]) {
+    p.message.flags.evasionRevealed = reveal;
+    const root = p.render();
+    assert.equal(root.querySelectorAll(".cpr-wa-damage-action").length, 1);
+    assert.equal(root.querySelector('a[aria-label="evasion.roll"]').closest(".cpr-wa-evasion-target").dataset.tokenUuid, p.token.uuid);
+    assert.equal(root.querySelectorAll(".cpr-wa-evasion-result").length, reveal ? 2 : 0);
+  }
+  p.message.flags = {};
+  p.actor.getStat = () => 7;
+  assert.equal(p.render().querySelectorAll(".cpr-wa-evasion-targets").length, 0);
+  for (const token of [other, low, later, p.token]) await p.evasion.rollEvasion(p.message, token, 16, {});
+  assert.equal(p.state.emitted.length + p.state.dialogCalls, 0);
+});
+
+test("active GM verifies Foundry sender, visibility, original target, REF and ownership before rolling", async () => {
+  const p = await defenderClient("player"), gm = await defenderClient("gm");
+  await p.evasion.rollEvasion(p.message, p.token, 16, {});
+  const { data } = p.state.emitted[0];
+  const send = (id, patch = {}) => gm.evasion.onEvasionSocket({ ...data, userId: "player", ...patch }, id);
+  await send("attacker"); await send(undefined); await send("gm");
+  const later = anotherAttackTarget(gm, "later");
+  later.actor = gm.actor; gm.message.author.targets = new Set([later]);
+  await send("player", { tokenUuid: later.uuid });
+  await send("player", { luck: 5 }); await send("player", { luck: -1 });
+  gm.message.whisper = ["gm"]; await send("player");
+  gm.message.whisper = []; gm.message.blind = true; await send("player");
+  gm.message.blind = false; gm.message.isContentVisible = false; await send("player");
+  gm.message.isContentVisible = true; gm.game.users.activeGM.isSelf = false; await send("player");
+  gm.game.users.activeGM.isSelf = true; gm.actor.getStat = () => 7; await send("player");
+  assert.equal(gm.state.randomCalls + gm.state.updates.length + gm.state.dialogCalls, 0);
+  assert.equal(gm.message.flags.evasionResults, undefined);
+});
+
+test("cancel, unavailable GM and a GM roll while the defender's dialog is open never consume a player roll", async () => {
+  const p = await defenderClient("player"), gm = await defenderClient("gm");
+  const roll = () => p.evasion.rollEvasion(p.message, p.token, 16, {});
+  p.message.blind = true; await roll(); p.message.blind = false;
+  p.message.isContentVisible = false; await roll(); p.message.isContentVisible = true;
+  const active = p.game.users.activeGM; p.game.users.activeGM = null; await roll();
+  p.game.users.activeGM = active; p.state.socketEnabled = false; await roll(); p.state.socketEnabled = true;
+  assert.equal(p.state.dialogCalls, 0); assert.equal(p.state.warnings.length, 2);
+  p.state.dialog = () => false; await roll();
+  assert.ok(p.render().querySelector('a[aria-label="evasion.roll"]'));
+  p.state.dialog = async () => {
+    gm.state.rolls.push(5);
+    await gm.evasion.rollEvasion(gm.message, gm.token, 16, {});
+    p.message.flags = structuredClone(gm.message.flags);
+    return true;
+  };
+  await roll(); await roll();
+  assert.equal(p.state.dialogCalls, 2); assert.equal(p.state.emitted.length + p.state.randomCalls + p.state.updates.length, 0);
+  assert.equal(gm.state.randomCalls, 1); assert.equal(gm.state.updates.length, 1);
+  assert.equal(p.render().querySelectorAll(".cpr-wa-damage-action").length, 0);
+});
+
 test("all chat modes keep Evasion on original attack and never create separate messages", async () => {
   const h = await harness(), { message, token, actor } = evasionFixture(h), { CPRSkillRoll } = await systemRolls(h);
   actor.items = collection([{ id: "evasion", type: "skill", name: "Evasion", createRoll() {
@@ -717,6 +871,7 @@ function anotherAttackTarget(h, id, ref = 8) {
   const token = { id, name: id, uuid: `Scene.scene.Token.${id}`, actor: {
     id: `${id}Actor`, name: id, type: "character", isOwner: true, getStat: () => ref,
   } };
+  token.actor.testUserPermission = (user) => user.isGM;
   h.game.scenes.get("scene").tokens.push(token); return token;
 }
 test("live target changes add new recipients and preserve saved Evasion results", async () => {
@@ -766,13 +921,13 @@ test("select failed includes automatic failures and waits only for targets that 
   assert.equal(root.querySelectorAll(".cpr-wa-select-failed").length, 0);
   author.updateTokenTargets = (ids) => h.state.targetUpdates.push(ids); author.broadcastActivity = (data) => h.state.activity.push(data);
   h.evasion.requestAttackTargets(message, "select-failed");
-  h.game.user = author; await h.evasion.onEvasionSocket(h.state.emitted[0].data);
+  h.game.user = author; await h.evasion.onEvasionSocket(h.state.emitted[0].data, "gm");
   assert.equal(h.state.targetUpdates.length, 0, "a capable target still needs to roll");
   h.game.user = h.game.users.get("gm");
   await message.setFlag(MODULE_ID, "evasionResults.pending", { total: 20, dodged: true, tokenUuid: pending.uuid });
   h.evasion.onRenderEvasion(message, root); assert.equal(root.querySelectorAll(".cpr-wa-select-failed").length, 1);
   h.evasion.requestAttackTargets(message, "select-failed");
-  h.game.user = author; await h.evasion.onEvasionSocket(h.state.emitted[1].data);
+  h.game.user = author; await h.evasion.onEvasionSocket(h.state.emitted[1].data, "gm");
   assert.deepEqual(Array.from(h.state.targetUpdates[0]), ["target", "low"]);
   assert.equal(message.flags.evasionResults.low, undefined, "automatic failure requires no stored dice roll");
 });
@@ -808,7 +963,7 @@ test("target toggle reselects a deselected token on the attacking player's clien
   const author = h.game.users.get("attacker"); h.game.user = author;
   author.targets = new Set([{ id: "otherTarget" }]); author.updateTokenTargets = (ids) => h.state.targetUpdates.push(ids);
   author.broadcastActivity = (data) => h.state.activity.push(data);
-  await h.evasion.onEvasionSocket(request);
+  await h.evasion.onEvasionSocket(request, "gm");
   assert.deepEqual(Array.from(h.state.targetUpdates[0]), ["otherTarget", "target"]);
   assert.equal(h.game.users.get("gm").targets.has(token), false);
 });
@@ -822,7 +977,7 @@ test("select failed becomes available after all eligible results and selects exa
   h.evasion.requestAttackTargets(message, "select-failed"); const request = h.state.emitted[0].data;
   assert.equal(request.playerId, "attacker"); h.game.user = author;
   author.updateTokenTargets = (ids) => h.state.targetUpdates.push(ids); author.broadcastActivity = (data) => h.state.activity.push(data);
-  await h.evasion.onEvasionSocket(request); assert.deepEqual(Array.from(h.state.targetUpdates[0]), ["target"]);
+  await h.evasion.onEvasionSocket(request, "gm"); assert.deepEqual(Array.from(h.state.targetUpdates[0]), ["target"]);
   assert.deepEqual(Array.from(h.state.activity[0].targets), ["target"]);
 });
 test("select failed refuses incomplete results and clears selection if everybody dodged", async () => {
@@ -836,7 +991,7 @@ test("target commands are ignored by clients other than the author of the attack
   const h = await harness(), { message, token } = evasionFixture(h);
   h.evasion.requestAttackTargets(message, "toggle-target", token); const request = h.state.emitted[0].data;
   h.game.user = h.game.users.get("player"); h.game.user.targets = new Set([token]);
-  await h.evasion.onEvasionSocket(request); assert.equal(h.state.targetUpdates.length, 0);
+  await h.evasion.onEvasionSocket(request, "gm"); assert.equal(h.state.targetUpdates.length, 0);
 });
 test("ping sits next to name and uses native pan and ping without changing targets", async () => {
   const h = await harness(), { message, token } = evasionFixture(h), root = new Element(); root.innerHTML = message.content;

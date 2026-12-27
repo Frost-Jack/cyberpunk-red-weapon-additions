@@ -29,6 +29,10 @@ export async function getRolls() {
   return _rolls;
 }
 
+export async function getCPRModifiers() {
+  return (await import(`${base}/rolls/cpr-modifiers.js`)).default;
+}
+
 /**
  * The system's config object (ammoTypes, weaponTypes, ...).
  *

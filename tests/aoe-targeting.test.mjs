@@ -16,6 +16,7 @@ let autoTarget = false;
 let gridTemplates = false;
 let dvArgs;
 const targeted = [];
+const broadcasts = [];
 const context = vm.createContext({
   console, setTimeout, Math, Number, Promise,
   CONST: { GRID_SNAPPING_MODES: { VERTEX: 0xF0 } },
@@ -28,7 +29,13 @@ const context = vm.createContext({
   game: {
     i18n: { localize: (key) => key },
     userId: "user",
-    user: { id: "user", color: "#ff0000", updateTokenTargets: (ids) => targeted.push(Array.from(ids)) },
+    user: { id: "user", color: "#ff0000", targets: new Set(),
+      updateTokenTargets(ids) {
+        this.targets = new Set(ids.map((id) => ({ id })));
+        targeted.push(Array.from(ids));
+      },
+      broadcastActivity: ({ targets }) => broadcasts.push(Array.from(targets)),
+    },
     settings: {
       get: (_module, key) => key === "aoeSizeTiles" ? size : key === "aoeAutoTarget" ? autoTarget
         : key === "gridTemplates" ? gridTemplates : false,
@@ -203,6 +210,7 @@ test("placement stays centered at 5x5 after wheel rotation and targets its token
   assert.ok(Math.abs(dvArgs.centre.y - 600) < 1e-9);
   assert.equal(dvArgs.targets[0].id, "target");
   assert.deepEqual(targeted.at(-1), []);
+  assert.deepEqual(broadcasts.at(-1), []);
   assert.equal(events.size, 0);
   autoTarget = false;
   context.canvas.ready = false;
@@ -298,10 +306,13 @@ test("an empty blast clears previous targets after the attack card", async () =>
     item: { id: "weapon" }, actor: { id: "actor" }, attacker: { name: "Attacker" }, targets: [],
   });
   const before = targeted.length;
+  const beforeBroadcast = broadcasts.length;
   await realDv.namespace.onAttackCardAreaDv({ author: { id: "user" }, content: "rollDamage" });
   await Promise.resolve();
   assert.equal(targeted.length, before + 1);
   assert.deepEqual(targeted.at(-1), []);
+  assert.equal(broadcasts.length, beforeBroadcast + 1);
+  assert.deepEqual(broadcasts.at(-1), []);
   autoTarget = false;
 });
 

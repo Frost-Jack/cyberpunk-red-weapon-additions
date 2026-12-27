@@ -87,12 +87,19 @@ Night City Tarot compendium. Its 22 results act as a shared deck without
 replacement. Drawn cards persist across reloads; the next draw after exhaustion
 returns every card and starts a fresh random cycle. The compendium stays intact.
 
-Ranged and explosive attack cards, including aimed shots and Autofire, list **Evasion** buttons for targets with
-**REF 8 or higher**, available only to GMs. Results stay hidden from players until
+Ranged and explosive attack cards, including aimed shots and Autofire, offer **Evasion**
+for targets with **REF 8 or higher**. A player with Owner permission can roll once
+for each of their original targets on a visible attack, including targets in a blast.
+The active GM's client resolves the player's choices and saves the roll automatically.
+Once any owner or GM rolls for a target, only a GM can reroll it. Cancelling the
+dialog keeps the player's chance to roll. Selecting a new token later does not
+grant player rolls on older attacks.
+
+Results stay hidden from players until
 the GM uses the eye button at the bottom left of the attack card. Pressing it again
 hides the results. When results are shown, players see
-each rolled target's name, total, and success/failure, with no Evasion, ping, or
-target controls. Revealing results retains the attack's blind/whisper visibility
+each rolled target's name, total, and success/failure. Ping, visibility and
+target controls remain GM-only. Revealing results retains the attack's blind/whisper visibility
 and persists after reloads. Later result updates are visible on a revealed card.
 The card keeps its original targets, including targets inside a blast, and adds
 the attacking player's current targets as they change. Selected rows are
@@ -139,7 +146,7 @@ Evasion target buttons apply to newly created attack cards.
 - **Cyberpunk RED - CORE** system, active in the world
 
 ## Validation
-Run `node --experimental-vm-modules --test tests/chat-actions.test.mjs` from the
+Run `node --experimental-vm-modules --test tests/*.test.mjs` from the
 module folder. Tests use the installed Cyberpunk RED roll classes, attack templates,
 Foundry's Handlebars library, and v12's `RollTable.draw` method with document and DOM doubles. Set `FOUNDRY_JS` if
 Foundry is installed outside `C:/Program Files/Foundry Virtual Tabletop`.
@@ -147,18 +154,20 @@ Foundry is installed outside `C:/Program Files/Foundry Virtual Tabletop`.
 Coverage includes damage thresholds, repeat rendering, Babele disabled, injury
 location, empty token selection, 22 unique Tarot draws followed by a reset,
 concurrent draws, REF thresholds, blast targets, Evasion critical dice and ties,
-GM-only Evasion results in all roll modes, live target highlights, author-specific
+one roll per defender, GM rerolls, result visibility, live target highlights, author-specific
 target toggling, selection of failed targets, and native token pings. These are regression tests, not an FPS
 measurement. The chat actions add no timers, scene scans, or document writes on
 ordinary message rendering; compendium documents load only when requested.
 
 ## Notes for maintainers / releasing
-`module.json` ships with a concrete `version` so the module installs and displays
-correctly when dropped into `Data/modules`. The included GitHub Actions workflow
-(`.github/workflows/main.yml`) fills in the `url` / `manifest` / `download` tokens
-on release; if you publish via CI, change `version` to the `#{VERSION}#` token so
-the release tag is injected. The workflow packages `module.json`, `README.md`,
-`LICENSE`, `templates/`, `scripts/`, `styles/`, and `languages/`.
+Keep the installed version in `module.json`. Each push to `master` runs syntax checks
+and the standalone area targeting tests, then builds and verifies `module.json` and
+`module.zip`. Download both from the **foundry-module** artifact in GitHub Actions.
+The chat tests require a local Foundry and Cyberpunk RED installation.
+
+Publishing a GitHub release runs the same build with the release tag and attaches
+both files to that release. The generated manifest points to the latest manifest
+for updates and to the specific release archive for installation.
 
 ## License
 See [LICENSE](LICENSE).

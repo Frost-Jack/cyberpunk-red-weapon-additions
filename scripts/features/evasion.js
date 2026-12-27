@@ -1,6 +1,6 @@
 /** Ranged Evasion, tied to the attack's targets and its chat visibility. */
 import { MODULE_ID, CPR_SYSTEM_ID, FLAGS, getFlag, L } from "../constants.js";
-import { getCPRChat, getRolls } from "../system-api.js";
+import { getCPRChat, getCPRModifiers, getRolls } from "../system-api.js";
 import { pendingAreaTargets } from "./diwako-aoe-dv.js";
 import { actionButton } from "./damage-chat.js";
 
@@ -9,6 +9,7 @@ const ATTACK_CARDS = ["cpr-attack-rollcard.hbs", "cpr-aimed-attack-rollcard.hbs"
   .map((name) => `systems/${CPR_SYSTEM_ID}/templates/chat/${name}`);
 let socketRegistered = false;
 const pendingTargetAuthors = new Set();
+const resolvingEvasions = new Set();
 let targetRefreshQueued = false;
 
 function tokenFromUuid(uuid) {
@@ -21,7 +22,7 @@ export function attackTargets(message) {
   root.innerHTML = message.content ?? "";
   const panel = root.querySelector(".cpr-wa-evasion-targets");
   const rows = Array.from(root.querySelectorAll(".cpr-wa-evasion-target"));
-  const sceneId = panel?.dataset.sceneId || rows[0]?.dataset.tokenUuid.split(".")[1];
+  const sceneId = panel?.dataset.sceneId || rows[0]?.dataset.tokenUuid?.split(".")[1];
   const attack = Number(panel?.dataset.attackTotal ?? rows[0]?.dataset.attackTotal);
   const tokens = new Map();
   const add = (uuid) => {
@@ -30,10 +31,12 @@ export function attackTargets(message) {
     if (token?.actor) tokens.set(uuid, token);
   };
   for (const row of rows) add(row.dataset.tokenUuid);
+  // A later selection by the shooter must not authorize a player roll on an older attack.
+  const original = new Set(tokens.keys());
   const author = game.users.get(message.author?.id);
   for (const token of author?.targets ?? []) add((token.document ?? token).uuid);
   for (const result of Object.values(message.getFlag(MODULE_ID, "evasionResults") ?? {})) add(result.tokenUuid);
-  return { sceneId, attack, tokens: Array.from(tokens.values()) };
+  return { sceneId, attack, original, tokens: Array.from(tokens.values()) };
 }
 
 function canEvade(token) {
@@ -42,6 +45,13 @@ function canEvade(token) {
 
 function targetEvasionResult(token, results) {
   return results[token.id] ?? (canEvade(token) ? undefined : { dodged: false, automatic: true });
+}
+
+function playerCanRoll(message, token, user, original) {
+  return !message.blind && message.isContentVisible && original.has(token.uuid)
+    && (!message.whisper.length || message.whisper.includes(user.id) || message.author?.id === user.id)
+    && !message.getFlag(MODULE_ID, "evasionResults")?.[token.id]
+    && token.actor.testUserPermission(user, "OWNER") && canEvade(token);
 }
 
 function applyAttackTargets(message, type, uuid) {
@@ -62,11 +72,19 @@ function applyAttackTargets(message, type, uuid) {
   game.user.broadcastActivity({ targets: ids });
 }
 
-export async function onEvasionSocket(data) {
-  if (!data || !["toggle-target", "select-failed"].includes(data.type)) return;
-  const sender = game.users.get(data.userId);
+export async function onEvasionSocket(data, senderId) {
+  if (!data || !senderId) return;
+  const sender = game.users.get(senderId);
   const message = game.messages.get(data.messageId);
-  if (!sender?.isGM || !message || data.playerId !== game.user.id) return;
+  if (!sender || !message) return;
+  if (data.type === "roll-evasion") {
+    if (!game.user.isGM || !game.users.activeGM?.isSelf || sender.isGM) return;
+    const { tokens, attack, original } = attackTargets(message);
+    const token = tokens.find((entry) => entry.uuid === data.tokenUuid);
+    if (!token || !Number.isFinite(attack) || !playerCanRoll(message, token, sender, original)) return;
+    return resolveEvasion(message, token, attack, { request: data });
+  }
+  if (!sender.isGM || data.playerId !== game.user.id || !["toggle-target", "select-failed"].includes(data.type)) return;
   if (data.type === "toggle-target" && typeof data.tokenUuid !== "string") return;
   applyAttackTargets(message, data.type, data.tokenUuid);
 }
@@ -90,9 +108,8 @@ export function refreshAttackTargets(userId) {
 
 export function registerEvasionSocket() {
   if (socketRegistered) return;
-  game.socket.on(SOCKET, (data) => {
-    onEvasionSocket(data).catch((error) => console.error(`${MODULE_ID} | evasion socket`, error));
-  });
+  game.socket.on(SOCKET, (data, senderId) => onEvasionSocket(data, senderId)
+    .catch((error) => console.error(`${MODULE_ID} | evasion socket`, error)));
   Hooks.on("targetToken", (user) => refreshAttackTargets(user.id));
   socketRegistered = true;
 }
@@ -181,18 +198,83 @@ export async function registerChatRollContext() {
   Chat._cprWaEvasionPatched = true;
 }
 
-export async function rollEvasion(message, token, attackTotal, event) {
-  if (!game.user.isGM) return;
-  const actor = token.actor;
-  if (!actor?.isOwner || actor.getStat("ref") < 8 || !message.isContentVisible) return;
-  const skill = actor.items.find((item) => item.type === "skill" && (
+function evasionSkill(actor) {
+  return actor.items.find((item) => item.type === "skill" && (
     item.name === "Evasion" || item.flags?.babele?.originalName === "Evasion"
     || item.name === game.i18n.localize("CPR.global.itemType.skill.evasion")
   ));
+}
+
+export async function rollEvasion(message, token, attackTotal, event) {
+  const actor = token.actor;
+  if (!actor?.isOwner || !canEvade(token) || !message.isContentVisible) return;
+  const previous = message.getFlag(MODULE_ID, "evasionResults")?.[token.id];
+  const original = !game.user.isGM && attackTargets(message).original;
+  if (!game.user.isGM) {
+    if (!playerCanRoll(message, token, game.user, original)) return;
+    if (!game.users.activeGM) return ui.notifications.warn(L("evasion.noGM"));
+    if (!game.modules.get(MODULE_ID)?.socket) return ui.notifications.warn(L("evasion.restartWorld"));
+  }
+  const skill = evasionSkill(actor);
   if (!skill) { ui.notifications.warn(L("evasion.missingSkill")); return; }
-  let roll = skill.createRoll("skill", actor);
+  const roll = skill.createRoll("skill", actor);
+  const { statValue, skillValue } = roll;
   if (!await roll.handleRollDialog(event, actor, skill)) return;
-  roll = await skill.confirmRoll(roll);
+  if (!previous && message.getFlag(MODULE_ID, "evasionResults")?.[token.id]) return;
+  if (game.user.isGM) return resolveEvasion(message, token, attackTotal, { roll, skill });
+
+  if (!playerCanRoll(message, token, game.user, original)) return;
+  const gm = game.users.activeGM;
+  if (!gm) return ui.notifications.warn(L("evasion.noGM"));
+  if (!Number.isInteger(roll.luck) || roll.luck < 0 || roll.luck > actor.system.stats.luck.value) {
+    return ui.notifications.warn(L("evasion.invalidLuck"));
+  }
+  // Forward only the dialog choices. The GM owns the dice, Luck cost and attack message.
+  game.socket.emit(SOCKET, {
+    type: "roll-evasion", messageId: message.id, tokenUuid: token.uuid,
+    luck: roll.luck, additionalMods: roll.additionalMods, calculateCritical: roll.calculateCritical,
+    modIds: roll.mods.map((mod) => mod.id).filter(Boolean),
+    statOverride: roll.statValue !== statValue ? roll.statValue : undefined,
+    skillOverride: roll.skillValue !== skillValue ? roll.skillValue : undefined,
+  }, { recipients: [gm.id] });
+}
+
+async function resolveEvasion(message, token, attackTotal, { roll, skill, request }) {
+  const key = `${message.id}:${token.uuid}`;
+  if (resolvingEvasions.has(key)) return;
+  resolvingEvasions.add(key);
+  try {
+    const actor = token.actor;
+    if (request) {
+      const { luck, additionalMods, calculateCritical, modIds, statOverride, skillOverride } = request;
+      if (!Number.isInteger(luck) || luck < 0 || luck > actor.system.stats.luck.value
+        || !Array.isArray(additionalMods) || !additionalMods.every(Number.isFinite)
+        || !Array.isArray(modIds) || typeof calculateCritical !== "boolean"
+        || (statOverride !== undefined && !Number.isFinite(statOverride))
+        || (skillOverride !== undefined && !Number.isFinite(skillOverride))) return;
+      skill = evasionSkill(actor);
+      if (!skill) return;
+      roll = skill.createRoll("skill", actor);
+      roll.statValue = statOverride ?? roll.statValue;
+      roll.skillValue = skillOverride ?? roll.skillValue;
+      roll.luck = luck;
+      roll.additionalMods = additionalMods;
+      roll.calculateCritical = calculateCritical;
+      const CPRMod = await getCPRModifiers();
+      const optional = CPRMod.getSituationalRollMods(roll, Array.from(actor.allApplicableEffects()), skill, actor)
+        .concat(CPRMod.getDefaultSituationalMods());
+      roll.mods = roll.mods.filter((mod) => !mod.isSituational);
+      roll.addMod(optional.filter((mod) => modIds.includes(mod.id)));
+    }
+    const confirmed = await skill.confirmRoll(roll);
+    return await saveEvasion(message, token, attackTotal, confirmed);
+  } finally {
+    resolvingEvasions.delete(key);
+  }
+}
+
+async function saveEvasion(message, token, attackTotal, roll) {
+  const actor = token.actor;
   // CPRRoll.roll() broadcasts 3D dice using only the global mode. Evaluate locally
   // so a defense against a private attack cannot leak through dice animations.
   roll._roll = await new Roll(roll.formula).evaluate();
@@ -246,11 +328,7 @@ export function onRenderEvasion(message, html) {
   if (!message.content?.includes("cpr-wa-evasion-target")) return;
   const root = html[0] ?? html;
   const revealed = message.getFlag(MODULE_ID, "evasionRevealed") === true;
-  if (!game.user.isGM && !revealed) {
-    root.querySelectorAll(".cpr-wa-evasion-targets, .cpr-wa-evasion-target").forEach((el) => el.remove());
-    return;
-  }
-  const { tokens, attack } = attackTargets(message);
+  const { tokens, attack, original } = attackTargets(message);
   let panel = root.querySelector(".cpr-wa-evasion-targets");
   if (!panel) {
     panel = document.createElement("div");
@@ -260,12 +338,13 @@ export function onRenderEvasion(message, html) {
   }
   panel.replaceChildren();
   const author = game.users.get(message.author?.id);
-  const selected = new Set(Array.from(author?.targets ?? []).map((token) => (token.document ?? token).uuid));
+  const selected = game.user.isGM && new Set(Array.from(author?.targets ?? [], (token) => (token.document ?? token).uuid));
   const results = message.getFlag(MODULE_ID, "evasionResults") ?? {};
   for (const token of tokens) {
     const actor = token?.actor;
-    const result = targetEvasionResult(token, results);
-    if (game.user.isGM ? !actor?.isOwner : !result) continue;
+    const result = (game.user.isGM || revealed) && targetEvasionResult(token, results);
+    const mayRoll = game.user.isGM ? canEvade(token) : playerCanRoll(message, token, game.user, original);
+    if (game.user.isGM ? !actor?.isOwner : !mayRoll && !result) continue;
     const targeted = game.user.isGM && selected.has(token.uuid);
     const row = document.createElement("div");
     row.className = `cpr-wa-evasion-target${targeted ? " is-targeted" : ""}`;
@@ -283,7 +362,7 @@ export function onRenderEvasion(message, html) {
     const controls = document.createElement("span");
     controls.className = "cpr-wa-evasion-controls";
     row.append(controls);
-    if (game.user.isGM && canEvade(token)) {
+    if (mayRoll) {
       const button = actionButton(L("evasion.roll"), "fa-person-running",
         (event) => rollEvasion(message, token, attack, event));
       button.setAttribute("aria-label", L("evasion.roll"));
@@ -311,6 +390,7 @@ export function onRenderEvasion(message, html) {
     }
     panel.append(row);
   }
+  if (!game.user.isGM && !panel.children.length) panel.remove();
   if (game.user.isGM && tokens.some((token) => targetEvasionResult(token, results))) {
     const footer = document.createElement("div");
     footer.className = "cpr-wa-evasion-footer";
